@@ -1,16 +1,81 @@
-# React + Vite
+# Тут такое — городская карта
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Публичная карта событий Москвы и личный кабинет. React 19, React Router, Vite, MapLibre GL, OpenStreetMap; сервер Flask / SQLAlchemy, PostgreSQL (SQLite для разработки).
 
-Currently, two official plugins are available:
+- Карта доступна без аккаунта, содержит только одобренные сообщения.
+- Пользователь отправляет события со своими координатами; публикация после модерации.
+- Профиль, история и отзыв сообщений, избранные события, результаты модерации, смена пароля, отзыв сеансов.
+- Администратор проверяет события, рассматривает жалобы и видит список аккаунтов.
+- Нет демонстрационных данных. В старом браузерном localStorage ничего не публикуется автоматически.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Локальный запуск (без Docker)
 
-## React Compiler
+Нужны Node.js 24+ и Python 3.12+.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+npm ci
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+flask --app server.app:create_app init-db
+flask --app server.app:create_app run --port 8000
+```
 
-## Expanding the Oxlint configuration
+Во втором терминале:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```bash
+npm run dev
+```
+
+Откройте URL Vite (обычно http://localhost:5173). Запросы /api проксируются на Flask:8000. Для разработки используется SQLite в `instance/msk.db`; cookie не требует HTTPS, случайный секрет по умолчанию действует на время работы процесса. Для стабильной dev-сессии можно задать постоянный локальный MSK_SECRET_KEY в окружении. Не используйте dev-сервер в интернете.
+
+### Первый администратор
+
+В отдельном терминале с теми же настройками БД:
+
+```bash
+source .venv/bin/activate
+flask --app server.app:create_app create-admin
+```
+
+CLI запросит логин, имя и пароль. Открытая регистрация не может назначить роль администратора. Пароли не передаются через аргументы командной строки.
+
+## Docker / сервер
+
+```bash
+cp .env.example .env
+python3 -c 'import secrets; print(secrets.token_hex(32))'
+# Введите полученный секрет и отдельно сгенерированный пароль БД в .env
+docker compose up -d --build
+docker compose exec app flask --app server.app:create_app create-admin
+```
+
+Compose запускает PostgreSQL 17 с постоянным volume, Redis для общего ограничителя запросов и Gunicorn с собранным React. Порт приложения — 8000. Настройте **HTTPS** через доверенный обратный прокси или Coolify (внутренний порт 8000); production-cookie имеет Secure, поэтому обычный HTTP не предназначен для входа. Приложение не должно быть напрямую доступно из интернета, минуя доверенный прокси. При единственном таком прокси, перезаписывающем forwarded-заголовки, установите TRUST_PROXY_HOPS=1. База и Redis наружу не публикуются.
+
+Для внешней PostgreSQL можно задать DATABASE_URL (postgresql+psycopg://…) вместо POSTGRES_*.
+
+`init-db` создаёт начальную схему без демо-данных. Для будущих изменений схемы потребуется миграция (например, Alembic); create_all не заменяет миграции. Резервное копирование PG-тома и настройка TLS выполняются при развёртывании. Также потребуется производственный аудит и мониторинг перед открытием публичной регистрации. Текущие уведомления — история последних результатов модерации в кабинете, не push и не рассылка. Избранное сохраняет опубликованные события, а не произвольные адреса.
+
+## Маршруты
+
+- `/` — публичная карта
+- `/login` и `/register` — авторизация
+- `/account` — профиль
+- `/account/reports`, `/account/favorites`, `/account/notifications`, `/account/security`
+- `/admin`, `/admin/complaints`, `/admin/users` — только администратор
+
+## Проверки
+
+```bash
+npm run build
+npm run lint
+python -m unittest discover -s tests -v
+```
+
+API-тесты используют отдельную временную SQLite, тестовые записи не попадают в приложение. Формы меняют данные через JSON API с CSRF-токеном и HttpOnly cookie. Сессии хранятся на сервере в виде хэшей токенов, истекают через 7 дней. Пароли хэшируются Werkzeug. Администраторские права проверяются сервером. В development ограничения частоты запросов хранятся в памяти; Compose использует Redis.
+
+## Дизайн
+
+Шрифт и цветовая схема обоих интерфейсов задаются в `src/index.css` (переменные `--app-font`, `--cm-accent`). Стили карты — `src/App.css`, кабинета — `src/Account.css`.
+
+MapLibre использует публичные тайлы OpenStreetMap и Nominatim для поиска по явному запросу, без автодополнения. При увеличении нагрузки нужно настроить подходящего провайдера тайлов/геокодирования и соблюдать условия его использования.

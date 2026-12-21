@@ -1,0 +1,51 @@
+services:
+  app:
+    build: .
+    environment:
+      MSK_ENV: production
+      MSK_SECRET_KEY: ${MSK_SECRET_KEY:?Set MSK_SECRET_KEY in .env}
+      POSTGRES_HOST: db
+      POSTGRES_USER: msk
+      POSTGRES_DB: msk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      RATELIMIT_STORAGE_URI: redis://redis:6379/0
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+    expose:
+      - "8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: msk
+      POSTGRES_DB: msk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U msk -d msk"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+volumes:
+  pgdata:
